@@ -42,21 +42,26 @@ Three things are worth knowing before you write your implementation:
 write yours — it shows what real filtering, sorting and paging have to handle,
 including the parts that are easy to get wrong (see §4 and §5).
 
-Then wire it up in `src/index.ts`:
+Use `DATABASE_URL` for the connection string. Put it in `.env`, which is already
+gitignored (`.env.example` shows the shape), and load it with
+`node --env-file=.env dist/index.js`. This requires no dotenv dependency.
+
+`src/env.ts` validates `PORT` and the optional `DATABASE_URL` once at startup.
+An unset or empty `PORT` defaults to 3000. An empty `DATABASE_URL` counts as
+unset, and a nonempty value must be a URL with any scheme. Invalid settings
+are all reported before the server starts. `DATABASE_URL` stays optional while
+the starter uses bundled sample data. When you connect a database, remove
+`.optional()` from its schema in `src/env.ts` so a missing URL fails at startup.
+
+Pass the validated URL from `src/index.ts` to your repository factory.
 
 ```diff
 -import { fixtureRepository } from "./data/fixtures.js";
-+import { postgresRepository } from "./data/postgres.js";
++import { createPostgresRepository } from "./data/postgres.js";
 
 -const app = createApp({ repository: fixtureRepository });
-+const app = createApp({ repository: postgresRepository });
++const app = createApp({ repository: createPostgresRepository(env.DATABASE_URL) });
 ```
-
-Read the connection string from the environment, the way `src/index.ts` reads
-`PORT`, and fail at startup when it is missing rather than on the first query.
-Put it in `.env`, which is already gitignored (`.env.example` shows the shape),
-and load it with `node --env-file=.env dist/index.js`; no dotenv dependency is
-needed.
 
 Delete `src/data/fixtures.ts` and `src/data/opportunities.json` once nothing
 imports them.
@@ -208,14 +213,15 @@ This template only imports from the subpaths. Do the same in your own code.
 
 ## 7. Tests
 
-The four suites divide along the seam:
+The suites cover startup settings and the application/data seam:
 
-| Suite                        | Keep or replace                                                                                 |
-| ---------------------------- | ----------------------------------------------------------------------------------------------- |
-| `test/app.test.ts`           | **Keep.** Health, OpenAPI, 404 and error shaping — no fixture data involved.                    |
-| `test/opportunities.test.ts` | **Keep.** Drives the routes with stub repositories, so it never mentions a fixture id or count. |
-| `test/openapi.test.ts`       | **Keep**, and extend the operation list if you add routes.                                      |
-| `test/fixtures.test.ts`      | **Replace.** Every assertion is about the bundled sample data.                                  |
+| Suite                        | Keep or replace                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------ |
+| `test/env.test.ts`           | **Keep.** Startup setting validation and defaults, including rejection before the server starts. |
+| `test/app.test.ts`           | **Keep.** Health, OpenAPI, 404 and error shaping — no fixture data involved.                     |
+| `test/opportunities.test.ts` | **Keep.** Drives the routes with stub repositories, so it never mentions a fixture id or count.  |
+| `test/openapi.test.ts`       | **Keep**, and extend the operation list if you add routes.                                       |
+| `test/fixtures.test.ts`      | **Replace.** Every assertion is about the bundled sample data.                                   |
 
 Write the replacement for your repository against the same checklist the
 fixture suite covers, because these are the cases that break in production:
