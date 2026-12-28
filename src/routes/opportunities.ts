@@ -25,7 +25,7 @@ import {
   PaginatedQueryParamsSchema,
   PaginatedSchema,
 } from "@common-grants/sdk/schemas";
-import { OpportunitySchema } from "../data/schema.js";
+import { OPPORTUNITY_SCHEMAS_BY_VERSION, OpportunitySchema } from "../data/schema.js";
 import type {
   OpportunityFilters,
   OpportunityRepository,
@@ -35,6 +35,7 @@ import type {
   SortSpec,
 } from "../data/repository.js";
 import { errorBody, validationErrorHook } from "../http.js";
+import { DEFAULT_VERSION, type ServedVersion } from "../versioning.js";
 
 // ############################################################################
 // Request schemas
@@ -96,9 +97,23 @@ const SearchRequestSchema = z.object({
 // Response schemas
 // ############################################################################
 
-const OpportunitiesListSchema = PaginatedSchema(OpportunitySchema);
-const OpportunityDetailSchema = OkSchema(OpportunitySchema);
-const OpportunitiesSearchSchema = FilteredSchema(OpportunitySchema, OppFiltersSchema);
+const responseSchemas = <T extends z.ZodType>(opportunity: T) => ({
+  list: PaginatedSchema(opportunity),
+  detail: OkSchema(opportunity),
+  search: FilteredSchema(opportunity, OppFiltersSchema),
+});
+
+const {
+  list: OpportunitiesListSchema,
+  detail: OpportunityDetailSchema,
+  search: OpportunitiesSearchSchema,
+} = responseSchemas(OpportunitySchema);
+
+const RESPONSES_BY_VERSION = {
+  "0.4.0": responseSchemas(OPPORTUNITY_SCHEMAS_BY_VERSION["0.4.0"]),
+  "0.5.0": responseSchemas(OPPORTUNITY_SCHEMAS_BY_VERSION["0.5.0"]),
+  "0.6.0": responseSchemas(OPPORTUNITY_SCHEMAS_BY_VERSION["0.6.0"]),
+} satisfies Record<ServedVersion, unknown>;
 
 /**
  * Reused on every route.
@@ -309,12 +324,22 @@ export function createOpportunityRoutes(repository: OpportunityRepository) {
   const routes = new OpenAPIHono({ defaultHook: validationErrorHook });
 
   /**
-   * Parses a response envelope, returning `null` when it does not match the
-   * published schema. The Zod issues are logged server-side; the client sees
-   * only a generic 500.
+   * Converts a response envelope to the version being served, returning `null`
+   * when it does not match the published schema. The Zod issues are logged
+   * server-side; the client sees only a generic 500.
+   *
+   * The model is parsed first because it turns every `Date` into one that
+   * serializes in the protocol's format. The version schemas take strings.
    */
-  const validated = <T extends z.ZodType>(schema: T, payload: unknown): z.output<T> | null => {
-    const parsed = schema.safeParse(payload);
+  const validated = <T extends z.ZodType>(
+    modelSchema: z.ZodType,
+    versionSchema: T,
+    payload: unknown
+  ): z.output<T> | null => {
+    const model = modelSchema.safeParse(payload);
+    const parsed = model.success
+      ? versionSchema.safeParse(JSON.parse(JSON.stringify(model.data)))
+      : model;
     if (parsed.success) return parsed.data;
     console.error("Repository returned data that does not match the published schema", {
       issues: parsed.error.issues,
@@ -326,7 +351,7 @@ export function createOpportunityRoutes(repository: OpportunityRepository) {
     const pagination = normalizePagination(c.req.valid("query"));
     const page = await repository.list(DEFAULT_SORT, pagination);
 
-    const body = validated(OpportunitiesListSchema, {
+    const body = validated(OpportunitiesListSchema, RESPONSES_BY_VERSION[DEFAULT_VERSION].list, {
       status: 200,
       message: "Opportunities fetched successfully",
       items: page.items,
@@ -344,7 +369,7 @@ export function createOpportunityRoutes(repository: OpportunityRepository) {
       return c.json({ status: 404 as const, message: "Opportunity not found", errors: [] }, 404);
     }
 
-    const body = validated(OpportunityDetailSchema, {
+    const body = validated(OpportunityDetailSchema, RESPONSES_BY_VERSION[DEFAULT_VERSION].detail, {
       status: 200,
       message: "Opportunity fetched successfully",
       data: opportunity,
@@ -361,14 +386,18 @@ export function createOpportunityRoutes(repository: OpportunityRepository) {
 
     const page = await repository.search(applied, spec, pagination);
 
-    const body = validated(OpportunitiesSearchSchema, {
-      status: 200,
-      message: "Opportunities searched successfully",
-      items: page.items,
-      paginationInfo: paginationInfo(page, pagination),
-      sortInfo,
-      filterInfo,
-    });
+    const body = validated(
+      OpportunitiesSearchSchema,
+      RESPONSES_BY_VERSION[DEFAULT_VERSION].search,
+      {
+        status: 200,
+        message: "Opportunities searched successfully",
+        items: page.items,
+        paginationInfo: paginationInfo(page, pagination),
+        sortInfo,
+        filterInfo,
+      }
+    );
     if (body === null) return c.json(serverError(), 500);
     return c.json(body, 200);
   });

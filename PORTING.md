@@ -148,26 +148,26 @@ test it either way.
 
 ## 6. Add custom fields in one file
 
-`src/data/schema.ts` is the single definition of the opportunity model. The
-response factories, the repository's types and the OpenAPI document all read
-from it, so extending it extends all of them at once.
+`src/data/schema.ts` defines the opportunity model your repository uses and the
+response schema for each protocol version this API serves. All of them, and the
+OpenAPI document, read their custom fields from one list,
+`OPPORTUNITY_CUSTOM_FIELDS`.
 
 It does not change this template's request schemas: the list, get and search
 requests carry pagination, filters, sorting and an id, none of which embed the
 opportunity model. Custom fields reach the wire through opportunity **response**
 data, its types, and its OpenAPI definitions.
 
-```ts
-import { OpportunityBaseSchema } from "@common-grants/sdk/schemas";
-import { withCustomFields } from "@common-grants/sdk/extensions";
-import { z } from "zod";
+In `src/data/schema.ts`, change the `zod` import from `import type { z }` to
+`import { z }`, then fill in the list:
 
+```ts
 const LegacyIdValueSchema = z.object({
   system: z.string(),
   id: z.number().int(),
 });
 
-export const OpportunitySchema = withCustomFields(OpportunityBaseSchema, {
+export const OPPORTUNITY_CUSTOM_FIELDS = {
   legacyId: {
     fieldType: "object",
     value: LegacyIdValueSchema,
@@ -177,22 +177,29 @@ export const OpportunitySchema = withCustomFields(OpportunityBaseSchema, {
     fieldType: "string",
     description: "Grant category",
   },
-} as const);
-
-export type Opportunity = z.output<typeof OpportunitySchema>;
+} as const satisfies Record<string, CustomFieldSpec>;
 ```
 
 That is the whole change. Afterwards:
 
 - `opp.customFields?.legacyId?.value.id` is typed `number`, with no cast.
+- Every protocol version returns the fields.
 - A custom field of the wrong type is rejected at parse time, with the issue
   path pointing into `customFields`.
 - The custom fields appear in the opportunity response definitions in
   `/openapi.json` with their real value schemas.
 - Routes, handlers and the repository interface are untouched.
 
-Keep `as const` on the specs object — without it the literal `fieldType` values
-widen to `string` and the typed inference is lost.
+Keep `as const` on the list. Without it the literal `fieldType` values widen to
+`string` and the typed inference is lost.
+
+Two rules, because each response is converted to JSON and parsed again for the
+version being served. Breaking either one returns a `500`:
+
+- **A `value` schema must accept its own output as JSON.** For dates, use
+  `ISODateSchema`, `UTCDateTimeSchema` or `z.coerce.date()`, not `z.date()`.
+- **Leave out a custom field that has no value.** Do not set its `value` to
+  `undefined`.
 
 ### One caveat: import from the subpaths
 
