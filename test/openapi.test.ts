@@ -3,6 +3,7 @@ import { createApp } from "../src/app.js";
 import { stubRepository } from "./support.js";
 
 interface Operation {
+  parameters?: { name: string; in: string; schema?: unknown }[];
   responses: Record<string, { content?: Record<string, { schema?: unknown }> }>;
 }
 interface Document {
@@ -55,6 +56,12 @@ describe("the served OpenAPI document", () => {
       }
     }
   );
+
+  it("documents the oppId path parameter as a UUID string", () => {
+    const parameters = document.paths["/common-grants/opportunities/{oppId}"]?.["get"]?.parameters;
+    const oppId = parameters?.find(p => p.name === "oppId" && p.in === "path");
+    expect(oppId?.schema).toMatchObject({ type: "string", format: "uuid" });
+  });
 
   it("describes the opportunity payload rather than an opaque object", () => {
     const schema = document.paths["/common-grants/opportunities"]?.["get"]?.responses["200"]

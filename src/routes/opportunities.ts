@@ -66,11 +66,11 @@ const PaginationQuerySchema = z.object({
 });
 
 /**
- * The path parameter for the read route. `z.uuid()` is the same validation as
- * the SDK's `UuidSchema`.
+ * The path parameter for the read route. `z.guid()` is the same validation as
+ * the SDK's `UuidSchema`, which has no `.openapi()` when the SDK loads first.
  */
 const OppIdParamSchema = z.object({
-  oppId: z.uuid().openapi({
+  oppId: z.guid().openapi({
     param: { name: "oppId", in: "path" },
     example: "0f8d3c1a-4b2e-4c6f-9a10-000000000001",
   }),

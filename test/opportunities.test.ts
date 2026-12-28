@@ -154,6 +154,16 @@ describe("get an opportunity", () => {
     expect(calls.get).toEqual([opportunity.id]);
   });
 
+  it("passes a UUID-shaped id with non-RFC version and variant digits to the repository", async () => {
+    const { app, calls } = harness({ get: anOpportunity() });
+    const id = "0f8d3c1a-4b2e-0c6f-0a10-000000000001";
+
+    const res = await app.request(`${BASE}/${id}`);
+
+    expect(res.status).toBe(200);
+    expect(calls.get).toEqual([id]);
+  });
+
   it("returns a NotFoundSchema-valid 404 for a valid id that has no record", async () => {
     const { app } = harness({ get: null });
 

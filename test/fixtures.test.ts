@@ -50,6 +50,15 @@ describe("fixture parsing", () => {
     expect(closeDate && "date" in closeDate ? closeDate.date : undefined).toBeInstanceOf(Date);
   });
 
+  it("gives only the Clean Water record identifiers and funders", () => {
+    const withEither = opportunities.filter(o => o.identifiers ?? o.funders);
+    expect(withEither.map(o => o.id)).toEqual([ID.cleanWater]);
+
+    const [cleanWater] = withEither;
+    expect(cleanWater?.identifiers?.["opp:us:fon"]?.id).toBeTruthy();
+    expect(cleanWater?.funders?.primary.name).toBeTruthy();
+  });
+
   it("keeps the date-only wire format when a parsed date is serialized", () => {
     const cleanWater = opportunities.find(o => o.id === ID.cleanWater);
     const closeDate = cleanWater?.keyDates?.closeDate;
