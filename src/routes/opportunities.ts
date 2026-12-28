@@ -35,7 +35,14 @@ import type {
   SortSpec,
 } from "../data/repository.js";
 import { errorBody, validationErrorHook } from "../http.js";
-import { negotiateVersion, type ServedVersion } from "../versioning.js";
+import {
+  negotiateVersion,
+  VERSION_HEADERS,
+  VersionBadRequestSchema,
+  VersionNotAcceptableSchema,
+  VersionRequestHeaderSchema,
+  type ServedVersion,
+} from "../versioning.js";
 
 // ############################################################################
 // Request schemas
@@ -115,6 +122,9 @@ const RESPONSES_BY_VERSION = {
   "0.6.0": responseSchemas(OPPORTUNITY_SCHEMAS_BY_VERSION["0.6.0"]),
 } satisfies Record<ServedVersion, unknown>;
 
+/** The documented response is the 0.5.0 schema, which 0.6.0 shares. */
+const VERSION_NOTE = "Version 0.4.0 omits `identifiers` and `funders`.";
+
 /**
  * Reused on every route.
  *
@@ -127,11 +137,21 @@ const RESPONSES_BY_VERSION = {
  */
 const ERROR_RESPONSES = {
   400: {
-    description: "The request did not match the schema",
-    content: { "application/json": { schema: ErrorSchema } },
+    description:
+      "The request did not match the schema, or `CG-Version` is malformed or has more than one value",
+    headers: VERSION_HEADERS.servedOrVersionError,
+    content: {
+      "application/json": { schema: z.union([VersionBadRequestSchema, ErrorSchema]) },
+    },
+  },
+  406: {
+    description: "This API does not serve the requested protocol version",
+    headers: VERSION_HEADERS.versionError,
+    content: { "application/json": { schema: VersionNotAcceptableSchema } },
   },
   500: {
     description: "The server could not produce a valid response",
+    headers: VERSION_HEADERS.served,
     content: { "application/json": { schema: ErrorSchema } },
   },
 };
@@ -148,10 +168,11 @@ export const listOpportunitiesRoute = createRoute({
   description:
     "Get a paginated list of opportunities, sorted by `lastModifiedAt` with most recent first.",
   middleware: negotiateVersion,
-  request: { query: PaginationQuerySchema },
+  request: { headers: VersionRequestHeaderSchema, query: PaginationQuerySchema },
   responses: {
     200: {
-      description: "A paginated list of opportunities",
+      description: `A paginated list of opportunities. ${VERSION_NOTE}`,
+      headers: VERSION_HEADERS.served,
       content: { "application/json": { schema: OpportunitiesListSchema } },
     },
     ...ERROR_RESPONSES,
@@ -165,14 +186,16 @@ export const getOpportunityRoute = createRoute({
   summary: "View opportunity details",
   description: "View details about an opportunity.",
   middleware: negotiateVersion,
-  request: { params: OppIdParamSchema },
+  request: { headers: VersionRequestHeaderSchema, params: OppIdParamSchema },
   responses: {
     200: {
-      description: "The requested opportunity",
+      description: `The requested opportunity. ${VERSION_NOTE}`,
+      headers: VERSION_HEADERS.served,
       content: { "application/json": { schema: OpportunityDetailSchema } },
     },
     404: {
       description: "No opportunity has that id",
+      headers: VERSION_HEADERS.served,
       content: { "application/json": { schema: NotFoundSchema } },
     },
     ...ERROR_RESPONSES,
@@ -187,11 +210,13 @@ export const searchOpportunitiesRoute = createRoute({
   description: "Search for opportunities based on the provided filters.",
   middleware: negotiateVersion,
   request: {
+    headers: VersionRequestHeaderSchema,
     body: { content: { "application/json": { schema: SearchRequestSchema } }, required: false },
   },
   responses: {
     200: {
-      description: "A filtered, sorted, paginated list of opportunities",
+      description: `A filtered, sorted, paginated list of opportunities. ${VERSION_NOTE}`,
+      headers: VERSION_HEADERS.served,
       content: { "application/json": { schema: OpportunitiesSearchSchema } },
     },
     ...ERROR_RESPONSES,

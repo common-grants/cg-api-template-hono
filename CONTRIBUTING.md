@@ -6,7 +6,7 @@ Before anything else, please read the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 > **Contributing to a project you generated from this template?** This file
 > came along with the copy and points at _this_ repository. Replace it with
-> your own guidance — see [PORTING.md §9](PORTING.md#9-before-you-ship).
+> your own guidance. See [PORTING.md §10](PORTING.md#10-before-you-ship).
 
 ## What belongs here
 

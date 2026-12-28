@@ -201,11 +201,16 @@ version being served. Breaking either one returns a `500`:
 - **Leave out a custom field that has no value.** Do not set its `value` to
   `undefined`.
 
+If a record has no custom fields, leave `customFields` out. TypeScript does not
+accept `customFields: null`, although the schemas still do.
+
 ### One caveat: import from the subpaths
 
 `@common-grants/sdk` has no root entrypoint. Its public surface is the subpath
-exports — `/schemas`, `/extensions`, `/types`, `/constants` and `/client` — and
-a bare package import is rejected on purpose:
+exports: `/schemas`, `/extensions`, `/types`, `/constants`, `/client`, and the
+experimental `/experimental/schemas/v0.4` (also `v0.5` and `v0.6`) and
+`/experimental/client`. Experimental exports can change in any minor release. A
+bare package import is rejected on purpose:
 
 ```ts
 // TypeScript: Cannot find module. Node: ERR_PACKAGE_PATH_NOT_EXPORTED.
@@ -218,7 +223,94 @@ import { withCustomFields } from "@common-grants/sdk/extensions";
 
 This template only imports from the subpaths. Do the same in your own code.
 
-## 7. Tests
+## 7. Support more protocol versions
+
+`src/versioning.ts` lists the versions this API serves, reads `CG-Version`, and
+defines `GET /common-grants/versions`. The
+[Versioning guide](https://commongrants.org/protocol/versioning/) has the rules it
+follows.
+
+### Add a version
+
+1. Upgrade `@common-grants/sdk` to a release with that version's schemas.
+2. Add the version to `SERVED_VERSIONS` in `src/versioning.ts`. Do not change
+   `DEFAULT_VERSION`: clients that send no version rely on it.
+3. Add the version's schemas in two places: `defineOpportunitySchemas` in
+   `src/data/schema.ts`, and `RESPONSES_BY_VERSION` in
+   `src/routes/opportunities.ts`. `pnpm run check:types` fails until both have it.
+4. Check whether the new version changes the request schemas, filters or response
+   envelopes. This template uses one set for every version. The published versions
+   differ in two ways it leaves alone: 0.4.0 and 0.5.0 limit `page` and `pageSize`
+   to 32-bit integers, which it does not enforce, and 0.6.0 adds an optional
+   `searchInfo` to search responses, which it omits because it ignores search terms.
+5. Update `VERSION_NOTE` in `src/routes/opportunities.ts` if the new version's
+   opportunity fields differ from the ones `/openapi.json` shows. No test checks it.
+6. Update the version lists in the tests and the README.
+
+Serve one patch of each version. If a patch comes out, such as 0.5.1, replace 0.5.0
+with it instead of listing both, in `DEFAULT_VERSION` too.
+
+### Retire a version
+
+Clients need notice first. The Versioning guide explains
+[what clients see](https://commongrants.org/protocol/versioning/#learning-that-a-version-is-retiring),
+and the specification has
+[the rules for servers](https://commongrants.org/protocol/specification/#retiring-a-version).
+This template does not include the retirement headers or the `version.retired`
+error.
+
+### Add version support to an existing API
+
+These steps are for an API started from an earlier copy of this template, or any
+Hono API that defines its routes with `OpenAPIHono` and `createRoute`. For plain
+Hono routes, see the end of this section.
+
+1. Install `@common-grants/sdk` 0.10.0 or later and `@hono/zod-openapi`.
+2. Copy `src/versioning.ts`. It imports nothing else from this template.
+3. Set `DEFAULT_VERSION` to the version you already serve, so existing clients see
+   no change. For an earlier copy of this template, that is 0.4.0 if it used SDK 0.7
+   or 0.8, and 0.5.0 if it used SDK 0.9.
+4. List a version in `SERVED_VERSIONS` only if your API serves every route that
+   version of the protocol requires.
+5. Register `versionsRoute` as `src/app.ts` does, without `negotiateVersion`.
+6. Add `middleware: negotiateVersion` to each CommonGrants route definition, not to
+   the router. Unknown paths must stay ordinary 404s, and your own custom routes
+   must ignore `CG-Version`.
+7. Build each response for `c.var.protocolVersion`. The middleware only selects the
+   version. It does not change the response. `src/data/schema.ts` defines a schema
+   for each version from the SDK's `/experimental/schemas/v0.x` exports, and
+   `validated()` in `src/routes/opportunities.ts` converts responses with them.
+8. To document versions in your OpenAPI document, add `VersionRequestHeaderSchema`,
+   `VERSION_HEADERS` and the 400 and 406 responses to each route, as
+   `src/routes/opportunities.ts` does.
+9. Copy `test/versioning.test.ts` and adapt it. If you have `test/openapi.test.ts`,
+   add the discovery route to its operation list.
+
+With plain Hono routes, replace steps 5 and 6 with:
+
+```ts
+app.get("/common-grants/versions", c =>
+  c.json({ status: 200, message: "Success", data: VERSION_DISCOVERY })
+);
+app.get("/common-grants/opportunities", negotiateVersion, listOpportunities);
+```
+
+The module assumes every route serves the same versions. If yours don't, discovery
+also needs an `operations` entry for each route that differs.
+
+### Proxies and browsers
+
+- **Proxies.** Version errors link to the discovery route using the request URL.
+  Behind a proxy that can be an internal host or `http`, and Hono's `.mount()`
+  hides the path prefix. If that affects you, return your public URL from
+  `discoveryUrl()`. Proxies must also forward `CG-Version`, and caches must respect
+  `Vary`.
+- **Browsers on another origin.** This template sets no CORS headers. If you add
+  them, allow `CG-Version` in `Access-Control-Allow-Headers`, and expose
+  `CG-Version-Served`, `Deprecation`, `Sunset` and `Link` in
+  `Access-Control-Expose-Headers`.
+
+## 8. Tests
 
 The suites cover startup settings and the application/data seam:
 
@@ -227,6 +319,8 @@ The suites cover startup settings and the application/data seam:
 | `test/env.test.ts`           | **Keep.** Startup setting validation and defaults, including rejection before the server starts. |
 | `test/app.test.ts`           | **Keep.** Health, OpenAPI, 404 and error shaping — no fixture data involved.                     |
 | `test/opportunities.test.ts` | **Keep.** Drives the routes with stub repositories, so it never mentions a fixture id or count.  |
+| `test/schema.test.ts`        | **Keep.** The opportunity schema for each protocol version, and custom fields.                   |
+| `test/versioning.test.ts`    | **Keep.** Version negotiation, version errors and discovery.                                     |
 | `test/openapi.test.ts`       | **Keep**, and extend the operation list if you add routes.                                       |
 | `test/fixtures.test.ts`      | **Replace.** Every assertion is about the bundled sample data.                                   |
 
@@ -245,7 +339,7 @@ Then add at least one integration test that runs your real repository against a
 real (test) data store. The route tests prove the contract; only an integration
 test proves your mapping.
 
-## 8. Keeping up to date
+## 9. Keeping up to date
 
 Two different things, often confused:
 
@@ -262,7 +356,7 @@ application. If you want a later improvement, look at the template's commit
 history and cherry-pick it deliberately:
 <https://github.com/common-grants/cg-api-template-hono/commits/main>.
 
-## 9. Before you ship
+## 10. Before you ship
 
 - Replace the issue templates and the pull-request
   template with your own — the ones you inherited point at this template's

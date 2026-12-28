@@ -10,15 +10,18 @@
  * https://commongrants.org/protocol/versioning/.
  */
 
-import { createRoute } from "@hono/zod-openapi";
+import { createRoute, z } from "@hono/zod-openapi";
 import { createMiddleware } from "hono/factory";
 import {
+  ErrorSchema,
   OkSchema,
   ProtocolVersionSchema,
+  VersionConflictDetailSchema,
   VersionDiscoverySchema,
+  VersionMalformedDetailSchema,
+  VersionUnsupportedDetailSchema,
   type VersionErrorResponseSchema,
 } from "@common-grants/sdk/schemas";
-import type { z } from "zod";
 
 // ############################################################################
 // Served versions
@@ -136,6 +139,65 @@ export const negotiateVersion = createMiddleware<{
   c.header("Vary", "CG-Version", { append: true });
   c.header("CG-Version-Served", resolution.version);
 });
+
+// ############################################################################
+// OpenAPI documentation
+// ############################################################################
+
+/**
+ * The request header for a route that uses {@link negotiateVersion}. It is a
+ * plain string because the middleware, not request validation, checks it.
+ */
+export const VersionRequestHeaderSchema = z.object({
+  "CG-Version": z
+    .string()
+    .optional()
+    .openapi({
+      description: `The protocol version to serve, one of ${SERVED_VERSIONS.join(", ")}. Defaults to ${DEFAULT_VERSION}.`,
+      example: DEFAULT_VERSION,
+    }),
+});
+
+const VARY_HEADER = {
+  Vary: {
+    description: "Tells caches that the response depends on `CG-Version`",
+    schema: { type: "string" as const, example: "CG-Version" },
+  },
+};
+
+const SERVED_HEADER = {
+  description: "The protocol version the response was served in",
+  schema: { type: "string" as const, example: DEFAULT_VERSION },
+};
+
+/** The 400 version errors. A route's own validation errors share that status. */
+export const VersionBadRequestSchema = ErrorSchema.extend({
+  errors: z.tuple(
+    [z.discriminatedUnion("code", [VersionMalformedDetailSchema, VersionConflictDetailSchema])],
+    z.unknown()
+  ),
+});
+
+/** The 406 version error. */
+export const VersionNotAcceptableSchema = ErrorSchema.extend({
+  errors: z.tuple([VersionUnsupportedDetailSchema], z.unknown()),
+});
+
+/** Response headers to document for each kind of response. */
+export const VERSION_HEADERS = {
+  /** A version was selected. */
+  served: { "CG-Version-Served": { ...SERVED_HEADER, required: true }, ...VARY_HEADER },
+  /** A 400, which can be a version error or an ordinary validation error. */
+  servedOrVersionError: {
+    "CG-Version-Served": {
+      ...SERVED_HEADER,
+      description: `${SERVED_HEADER.description}. Not sent on version errors.`,
+    },
+    ...VARY_HEADER,
+  },
+  /** Always a version error. */
+  versionError: VARY_HEADER,
+};
 
 // ############################################################################
 // Discovery
