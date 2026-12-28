@@ -14,6 +14,7 @@ interface Document {
 
 const OPERATIONS: [path: string, method: string, statuses: string[]][] = [
   ["/health", "get", ["200"]],
+  ["/common-grants/versions", "get", ["200"]],
   ["/common-grants/opportunities", "get", ["200", "400", "500"]],
   ["/common-grants/opportunities/{oppId}", "get", ["200", "400", "404", "500"]],
   ["/common-grants/opportunities/search", "post", ["200", "400", "500"]],

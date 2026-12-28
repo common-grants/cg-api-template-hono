@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createApp } from "../src/app.js";
 import { fixtureRepository, opportunities } from "../src/data/fixtures.js";
 import type { OpportunityFilters, SortSpec } from "../src/data/repository.js";
 
@@ -75,6 +76,50 @@ describe("get", () => {
 
   it("returns null for a well-formed id that is not in the data set", async () => {
     expect(await fixtureRepository.get("00000000-0000-4000-8000-000000000000")).toBeNull();
+  });
+});
+
+describe("fixtures over HTTP in each protocol version", () => {
+  const app = createApp({ repository: fixtureRepository });
+
+  async function getRecord(id: string, version: string) {
+    const res = await app.request(`/common-grants/opportunities/${id}`, {
+      headers: { "CG-Version": version },
+    });
+    const body = (await res.json()) as { data: Record<string, unknown> };
+    return { status: res.status, served: res.headers.get("CG-Version-Served"), data: body.data };
+  }
+
+  it.each([
+    ["0.4.0", false],
+    ["0.5.0", true],
+    ["0.6.0", true],
+  ])("returns Clean Water as %s", async (version, rich) => {
+    const { status, served, data } = await getRecord(ID.cleanWater, version);
+
+    expect({ status, served }).toEqual({ status: 200, served: version });
+    expect(data.title).toBe("Clean Water Infrastructure Grants");
+    expect({ identifiers: data.identifiers, funders: data.funders }).toEqual(
+      rich
+        ? {
+            identifiers: { "opp:us:fon": { id: "EXAMPLE-WATER-2026-001" } },
+            funders: {
+              primary: {
+                id: "c1d2e3f4-a5b6-4c7d-8e9f-000000000001",
+                name: "Example Water Infrastructure Agency",
+              },
+            },
+          }
+        : {}
+    );
+  });
+
+  it.each(["0.4.0", "0.5.0", "0.6.0"])("returns all eight records as %s", async version => {
+    const answers = await Promise.all(NEWEST_FIRST.map(id => getRecord(id, version)));
+
+    expect(answers.map(a => [a.status, a.served, a.data.id])).toEqual(
+      NEWEST_FIRST.map(id => [200, version, id])
+    );
   });
 });
 

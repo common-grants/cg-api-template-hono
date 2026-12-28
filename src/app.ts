@@ -14,6 +14,7 @@ import { SuccessSchema } from "@common-grants/sdk/schemas";
 import type { OpportunityRepository } from "./data/repository.js";
 import { createOpportunityRoutes } from "./routes/opportunities.js";
 import { errorBody, validationErrorHook } from "./http.js";
+import { VERSION_DISCOVERY, versionsRoute } from "./versioning.js";
 
 /** Where the opportunities router is mounted, per the CommonGrants base API. */
 export const OPPORTUNITIES_BASE_PATH = "/common-grants/opportunities";
@@ -41,6 +42,10 @@ export function createApp({ repository }: CreateAppOptions) {
 
   app.openapi(healthRoute, c => c.json({ status: 200, message: "ok" }, 200));
 
+  app.openapi(versionsRoute, c =>
+    c.json({ status: 200, message: "Success", data: VERSION_DISCOVERY }, 200)
+  );
+
   app.route(OPPORTUNITIES_BASE_PATH, createOpportunityRoutes(repository));
 
   app.doc31("/openapi.json", {
@@ -54,6 +59,7 @@ export function createApp({ repository }: CreateAppOptions) {
     },
     tags: [
       { name: "Opportunities", description: "Endpoints related to funding opportunities" },
+      { name: "Versions", description: "Discover the protocol versions this API serves" },
       { name: "Operations", description: "Endpoints for operating the service" },
     ],
   });

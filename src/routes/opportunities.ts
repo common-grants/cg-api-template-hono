@@ -35,7 +35,7 @@ import type {
   SortSpec,
 } from "../data/repository.js";
 import { errorBody, validationErrorHook } from "../http.js";
-import { DEFAULT_VERSION, type ServedVersion } from "../versioning.js";
+import { negotiateVersion, type ServedVersion } from "../versioning.js";
 
 // ############################################################################
 // Request schemas
@@ -147,6 +147,7 @@ export const listOpportunitiesRoute = createRoute({
   summary: "List opportunities",
   description:
     "Get a paginated list of opportunities, sorted by `lastModifiedAt` with most recent first.",
+  middleware: negotiateVersion,
   request: { query: PaginationQuerySchema },
   responses: {
     200: {
@@ -163,6 +164,7 @@ export const getOpportunityRoute = createRoute({
   tags: ["Opportunities"],
   summary: "View opportunity details",
   description: "View details about an opportunity.",
+  middleware: negotiateVersion,
   request: { params: OppIdParamSchema },
   responses: {
     200: {
@@ -183,6 +185,7 @@ export const searchOpportunitiesRoute = createRoute({
   tags: ["Opportunities"],
   summary: "Search opportunities",
   description: "Search for opportunities based on the provided filters.",
+  middleware: negotiateVersion,
   request: {
     body: { content: { "application/json": { schema: SearchRequestSchema } }, required: false },
   },
@@ -351,12 +354,16 @@ export function createOpportunityRoutes(repository: OpportunityRepository) {
     const pagination = normalizePagination(c.req.valid("query"));
     const page = await repository.list(DEFAULT_SORT, pagination);
 
-    const body = validated(OpportunitiesListSchema, RESPONSES_BY_VERSION[DEFAULT_VERSION].list, {
-      status: 200,
-      message: "Opportunities fetched successfully",
-      items: page.items,
-      paginationInfo: paginationInfo(page, pagination),
-    });
+    const body = validated(
+      OpportunitiesListSchema,
+      RESPONSES_BY_VERSION[c.var.protocolVersion].list,
+      {
+        status: 200,
+        message: "Opportunities fetched successfully",
+        items: page.items,
+        paginationInfo: paginationInfo(page, pagination),
+      }
+    );
     if (body === null) return c.json(serverError(), 500);
     return c.json(body, 200);
   });
@@ -369,11 +376,15 @@ export function createOpportunityRoutes(repository: OpportunityRepository) {
       return c.json({ status: 404 as const, message: "Opportunity not found", errors: [] }, 404);
     }
 
-    const body = validated(OpportunityDetailSchema, RESPONSES_BY_VERSION[DEFAULT_VERSION].detail, {
-      status: 200,
-      message: "Opportunity fetched successfully",
-      data: opportunity,
-    });
+    const body = validated(
+      OpportunityDetailSchema,
+      RESPONSES_BY_VERSION[c.var.protocolVersion].detail,
+      {
+        status: 200,
+        message: "Opportunity fetched successfully",
+        data: opportunity,
+      }
+    );
     if (body === null) return c.json(serverError(), 500);
     return c.json(body, 200);
   });
@@ -388,7 +399,7 @@ export function createOpportunityRoutes(repository: OpportunityRepository) {
 
     const body = validated(
       OpportunitiesSearchSchema,
-      RESPONSES_BY_VERSION[DEFAULT_VERSION].search,
+      RESPONSES_BY_VERSION[c.var.protocolVersion].search,
       {
         status: 200,
         message: "Opportunities searched successfully",
