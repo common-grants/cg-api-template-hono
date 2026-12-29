@@ -27,6 +27,15 @@
       { "value": "government_county" }
     ],
     "source": "https://example.org/opportunities/clean-water-infrastructure",
+    "identifiers": {
+      "opp:us:fon": { "id": "EXAMPLE-WATER-2026-001" }
+    },
+    "funders": {
+      "primary": {
+        "id": "c1d2e3f4-a5b6-4c7d-8e9f-000000000001",
+        "name": "Example Water Infrastructure Agency"
+      }
+    },
     "createdAt": "2026-01-15T09:00:00Z",
     "lastModifiedAt": "2026-02-10T09:00:00Z"
   },

@@ -154,6 +154,16 @@ describe("get an opportunity", () => {
     expect(calls.get).toEqual([opportunity.id]);
   });
 
+  it("passes a UUID-shaped id with non-RFC version and variant digits to the repository", async () => {
+    const { app, calls } = harness({ get: anOpportunity() });
+    const id = "0f8d3c1a-4b2e-0c6f-0a10-000000000001";
+
+    const res = await app.request(`${BASE}/${id}`);
+
+    expect(res.status).toBe(200);
+    expect(calls.get).toEqual([id]);
+  });
+
   it("returns a NotFoundSchema-valid 404 for a valid id that has no record", async () => {
     const { app } = harness({ get: null });
 
@@ -354,6 +364,47 @@ describe("search opportunities", () => {
 });
 
 // ############################################################################
+// Default version fields
+// ############################################################################
+
+describe("default version fields", () => {
+  const fields = {
+    identifiers: { "opp:us:fon": { id: "EXAMPLE-WATER-2026-001" } },
+    funders: {
+      primary: {
+        id: "c1d2e3f4-a5b6-4c7d-8e9f-000000000001",
+        name: "Example Water Infrastructure Agency",
+      },
+    },
+  };
+
+  it("returns identifiers and funders from list", async () => {
+    const { app } = harness({ list: pageOf([anOpportunity(fields)]) });
+
+    const res = await app.request(BASE);
+
+    expect(await res.json()).toMatchObject({ items: [fields] });
+  });
+
+  it("returns identifiers and funders from get", async () => {
+    const opportunity = anOpportunity(fields);
+    const { app } = harness({ get: opportunity });
+
+    const res = await app.request(`${BASE}/${opportunity.id}`);
+
+    expect(await res.json()).toMatchObject({ data: fields });
+  });
+
+  it("returns identifiers and funders from search", async () => {
+    const { app } = harness({ search: pageOf([anOpportunity(fields)]) });
+
+    const res = await search(app, {});
+
+    expect(await res.json()).toMatchObject({ items: [fields] });
+  });
+});
+
+// ############################################################################
 // Serialization
 // ############################################################################
 
@@ -369,5 +420,20 @@ describe("date serialization", () => {
 
     expect(raw.data.keyDates.closeDate.date).toBe("2026-05-01");
     expect(raw.data.lastModifiedAt).toBe("2026-01-02T00:00:00.000Z");
+  });
+
+  it("writes a plain Date in a date-only field as a date", async () => {
+    const closeDate = {
+      name: "Application deadline",
+      eventType: "singleDate" as const,
+      date: new Date("2026-05-01T15:30:00Z"),
+    };
+    const opportunity = { ...anOpportunity(), keyDates: { closeDate } };
+    const { app } = harness({ get: opportunity });
+
+    const res = await app.request(`${BASE}/${opportunity.id}`);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toHaveProperty("data.keyDates.closeDate.date", "2026-05-01");
   });
 });

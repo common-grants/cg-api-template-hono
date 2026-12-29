@@ -25,7 +25,7 @@ import {
   PaginatedQueryParamsSchema,
   PaginatedSchema,
 } from "@common-grants/sdk/schemas";
-import { OpportunitySchema } from "../data/schema.js";
+import { OPPORTUNITY_SCHEMAS_BY_VERSION, OpportunitySchema } from "../data/schema.js";
 import type {
   OpportunityFilters,
   OpportunityRepository,
@@ -35,6 +35,14 @@ import type {
   SortSpec,
 } from "../data/repository.js";
 import { errorBody, validationErrorHook } from "../http.js";
+import {
+  negotiateVersion,
+  VERSION_HEADERS,
+  VersionBadRequestSchema,
+  VersionNotAcceptableSchema,
+  VersionRequestHeaderSchema,
+  type ServedVersion,
+} from "../versioning.js";
 
 // ############################################################################
 // Request schemas
@@ -66,11 +74,11 @@ const PaginationQuerySchema = z.object({
 });
 
 /**
- * The path parameter for the read route. `z.uuid()` is the same validation as
- * the SDK's `UuidSchema`.
+ * The path parameter for the read route. `z.guid()` is the same validation as
+ * the SDK's `UuidSchema`, which has no `.openapi()` when the SDK loads first.
  */
 const OppIdParamSchema = z.object({
-  oppId: z.uuid().openapi({
+  oppId: z.guid().openapi({
     param: { name: "oppId", in: "path" },
     example: "0f8d3c1a-4b2e-4c6f-9a10-000000000001",
   }),
@@ -96,9 +104,26 @@ const SearchRequestSchema = z.object({
 // Response schemas
 // ############################################################################
 
-const OpportunitiesListSchema = PaginatedSchema(OpportunitySchema);
-const OpportunityDetailSchema = OkSchema(OpportunitySchema);
-const OpportunitiesSearchSchema = FilteredSchema(OpportunitySchema, OppFiltersSchema);
+const responseSchemas = <T extends z.ZodType>(opportunity: T) => ({
+  list: PaginatedSchema(opportunity),
+  detail: OkSchema(opportunity),
+  search: FilteredSchema(opportunity, OppFiltersSchema),
+});
+
+const {
+  list: OpportunitiesListSchema,
+  detail: OpportunityDetailSchema,
+  search: OpportunitiesSearchSchema,
+} = responseSchemas(OpportunitySchema);
+
+const RESPONSES_BY_VERSION = {
+  "0.4.0": responseSchemas(OPPORTUNITY_SCHEMAS_BY_VERSION["0.4.0"]),
+  "0.5.0": responseSchemas(OPPORTUNITY_SCHEMAS_BY_VERSION["0.5.0"]),
+  "0.6.0": responseSchemas(OPPORTUNITY_SCHEMAS_BY_VERSION["0.6.0"]),
+} satisfies Record<ServedVersion, unknown>;
+
+/** The documented response is the 0.5.0 schema, which 0.6.0 shares. */
+const VERSION_NOTE = "Version 0.4.0 omits `identifiers` and `funders`.";
 
 /**
  * Reused on every route.
@@ -112,11 +137,21 @@ const OpportunitiesSearchSchema = FilteredSchema(OpportunitySchema, OppFiltersSc
  */
 const ERROR_RESPONSES = {
   400: {
-    description: "The request did not match the schema",
-    content: { "application/json": { schema: ErrorSchema } },
+    description:
+      "The request did not match the schema, or `CG-Version` is malformed or has more than one value",
+    headers: VERSION_HEADERS.servedOrVersionError,
+    content: {
+      "application/json": { schema: z.union([VersionBadRequestSchema, ErrorSchema]) },
+    },
+  },
+  406: {
+    description: "This API does not serve the requested protocol version",
+    headers: VERSION_HEADERS.versionError,
+    content: { "application/json": { schema: VersionNotAcceptableSchema } },
   },
   500: {
     description: "The server could not produce a valid response",
+    headers: VERSION_HEADERS.served,
     content: { "application/json": { schema: ErrorSchema } },
   },
 };
@@ -132,10 +167,12 @@ export const listOpportunitiesRoute = createRoute({
   summary: "List opportunities",
   description:
     "Get a paginated list of opportunities, sorted by `lastModifiedAt` with most recent first.",
-  request: { query: PaginationQuerySchema },
+  middleware: negotiateVersion,
+  request: { headers: VersionRequestHeaderSchema, query: PaginationQuerySchema },
   responses: {
     200: {
-      description: "A paginated list of opportunities",
+      description: `A paginated list of opportunities. ${VERSION_NOTE}`,
+      headers: VERSION_HEADERS.served,
       content: { "application/json": { schema: OpportunitiesListSchema } },
     },
     ...ERROR_RESPONSES,
@@ -148,14 +185,17 @@ export const getOpportunityRoute = createRoute({
   tags: ["Opportunities"],
   summary: "View opportunity details",
   description: "View details about an opportunity.",
-  request: { params: OppIdParamSchema },
+  middleware: negotiateVersion,
+  request: { headers: VersionRequestHeaderSchema, params: OppIdParamSchema },
   responses: {
     200: {
-      description: "The requested opportunity",
+      description: `The requested opportunity. ${VERSION_NOTE}`,
+      headers: VERSION_HEADERS.served,
       content: { "application/json": { schema: OpportunityDetailSchema } },
     },
     404: {
       description: "No opportunity has that id",
+      headers: VERSION_HEADERS.served,
       content: { "application/json": { schema: NotFoundSchema } },
     },
     ...ERROR_RESPONSES,
@@ -168,12 +208,15 @@ export const searchOpportunitiesRoute = createRoute({
   tags: ["Opportunities"],
   summary: "Search opportunities",
   description: "Search for opportunities based on the provided filters.",
+  middleware: negotiateVersion,
   request: {
+    headers: VersionRequestHeaderSchema,
     body: { content: { "application/json": { schema: SearchRequestSchema } }, required: false },
   },
   responses: {
     200: {
-      description: "A filtered, sorted, paginated list of opportunities",
+      description: `A filtered, sorted, paginated list of opportunities. ${VERSION_NOTE}`,
+      headers: VERSION_HEADERS.served,
       content: { "application/json": { schema: OpportunitiesSearchSchema } },
     },
     ...ERROR_RESPONSES,
@@ -309,12 +352,22 @@ export function createOpportunityRoutes(repository: OpportunityRepository) {
   const routes = new OpenAPIHono({ defaultHook: validationErrorHook });
 
   /**
-   * Parses a response envelope, returning `null` when it does not match the
-   * published schema. The Zod issues are logged server-side; the client sees
-   * only a generic 500.
+   * Converts a response envelope to the version being served, returning `null`
+   * when it does not match the published schema. The Zod issues are logged
+   * server-side; the client sees only a generic 500.
+   *
+   * The model is parsed first because it turns every `Date` into one that
+   * serializes in the protocol's format. The version schemas take strings.
    */
-  const validated = <T extends z.ZodType>(schema: T, payload: unknown): z.output<T> | null => {
-    const parsed = schema.safeParse(payload);
+  const validated = <T extends z.ZodType>(
+    modelSchema: z.ZodType,
+    versionSchema: T,
+    payload: unknown
+  ): z.output<T> | null => {
+    const model = modelSchema.safeParse(payload);
+    const parsed = model.success
+      ? versionSchema.safeParse(JSON.parse(JSON.stringify(model.data)))
+      : model;
     if (parsed.success) return parsed.data;
     console.error("Repository returned data that does not match the published schema", {
       issues: parsed.error.issues,
@@ -326,12 +379,16 @@ export function createOpportunityRoutes(repository: OpportunityRepository) {
     const pagination = normalizePagination(c.req.valid("query"));
     const page = await repository.list(DEFAULT_SORT, pagination);
 
-    const body = validated(OpportunitiesListSchema, {
-      status: 200,
-      message: "Opportunities fetched successfully",
-      items: page.items,
-      paginationInfo: paginationInfo(page, pagination),
-    });
+    const body = validated(
+      OpportunitiesListSchema,
+      RESPONSES_BY_VERSION[c.var.protocolVersion].list,
+      {
+        status: 200,
+        message: "Opportunities fetched successfully",
+        items: page.items,
+        paginationInfo: paginationInfo(page, pagination),
+      }
+    );
     if (body === null) return c.json(serverError(), 500);
     return c.json(body, 200);
   });
@@ -344,11 +401,15 @@ export function createOpportunityRoutes(repository: OpportunityRepository) {
       return c.json({ status: 404 as const, message: "Opportunity not found", errors: [] }, 404);
     }
 
-    const body = validated(OpportunityDetailSchema, {
-      status: 200,
-      message: "Opportunity fetched successfully",
-      data: opportunity,
-    });
+    const body = validated(
+      OpportunityDetailSchema,
+      RESPONSES_BY_VERSION[c.var.protocolVersion].detail,
+      {
+        status: 200,
+        message: "Opportunity fetched successfully",
+        data: opportunity,
+      }
+    );
     if (body === null) return c.json(serverError(), 500);
     return c.json(body, 200);
   });
@@ -361,14 +422,18 @@ export function createOpportunityRoutes(repository: OpportunityRepository) {
 
     const page = await repository.search(applied, spec, pagination);
 
-    const body = validated(OpportunitiesSearchSchema, {
-      status: 200,
-      message: "Opportunities searched successfully",
-      items: page.items,
-      paginationInfo: paginationInfo(page, pagination),
-      sortInfo,
-      filterInfo,
-    });
+    const body = validated(
+      OpportunitiesSearchSchema,
+      RESPONSES_BY_VERSION[c.var.protocolVersion].search,
+      {
+        status: 200,
+        message: "Opportunities searched successfully",
+        items: page.items,
+        paginationInfo: paginationInfo(page, pagination),
+        sortInfo,
+        filterInfo,
+      }
+    );
     if (body === null) return c.json(serverError(), 500);
     return c.json(body, 200);
   });

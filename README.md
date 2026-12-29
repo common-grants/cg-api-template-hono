@@ -4,7 +4,8 @@ A working [CommonGrants](https://commongrants.org) API you can run in about a
 minute, then point at your own data.
 
 It starts as a complete, self-contained service: three opportunity endpoints
-backed by bundled sample data, every request and response validated with the
+that serve CommonGrants protocol versions 0.4.0, 0.5.0 and 0.6.0, backed by
+bundled sample data, every request and response validated with the
 published [`@common-grants/sdk`](https://www.npmjs.com/package/@common-grants/sdk)
 schemas, and an OpenAPI 3.1 document generated from those same schemas at
 `/openapi.json`. Nothing is stubbed out and nothing is left as an exercise —
@@ -79,18 +80,51 @@ OpenAPI document all keep working unchanged.
 
 **→ [PORTING.md](PORTING.md) is the walkthrough.** It covers replacing the
 repository, mapping your ids onto stable UUIDs, handling date-valued fields in
-filters and sorts, adding custom fields in one file, and which tests to keep.
+filters and sorts, adding custom fields in one file, supporting more protocol
+versions, and which tests to keep.
+
+## Protocol versions
+
+The opportunity routes serve protocol versions **0.4.0, 0.5.0 and 0.6.0**. Ask for
+one with the `CG-Version` request header. Without it you get the default, 0.5.0.
+The `CG-Version-Served` response header says which version you got.
+
+```bash
+# The versions this API serves, and its default
+curl http://localhost:3000/common-grants/versions
+
+# 0.5.0 (the default) includes identifiers and funders
+curl -i http://localhost:3000/common-grants/opportunities/0f8d3c1a-4b2e-4c6f-9a10-000000000001
+
+# 0.4.0 doesn't have those fields
+curl -i http://localhost:3000/common-grants/opportunities/0f8d3c1a-4b2e-4c6f-9a10-000000000001 \
+  -H 'CG-Version: 0.4.0'
+```
+
+Any patch of a served version works: `0.5.3` is served as 0.5.0. Other values
+return an error that lists the supported versions:
+
+| `CG-Version`                     | Status | `code`                |
+| -------------------------------- | ------ | --------------------- |
+| Malformed, such as `0.5`         | 400    | `version.malformed`   |
+| More than one value              | 400    | `version.conflict`    |
+| Not served here, such as `0.7.0` | 406    | `version.unsupported` |
+
+The [Versioning guide](https://commongrants.org/protocol/versioning/) has the
+full rules. To add a version, or to add version support to an API you already
+have, see [PORTING §7](PORTING.md#7-support-more-protocol-versions).
 
 ## Endpoints
 
-| Method | Path                                   | Description                                                                                                                 |
-| ------ | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/common-grants/opportunities`         | Paginated list, most recent `lastModifiedAt` first                                                                          |
-| `GET`  | `/common-grants/opportunities/{oppId}` | One opportunity by id                                                                                                       |
-| `POST` | `/common-grants/opportunities/search`  | Filtered, sorted, paginated search                                                                                          |
-| `GET`  | `/health`                              | Liveness check                                                                                                              |
-| `GET`  | `/openapi.json`                        | The OpenAPI 3.1 document                                                                                                    |
-| `GET`  | `/docs`                                | Swagger UI for the OpenAPI document; its assets load from the jsDelivr CDN (see [PORTING §9](PORTING.md#9-before-you-ship)) |
+| Method | Path                                   | Description                                                                                                                   |
+| ------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/common-grants/opportunities`         | Paginated list, most recent `lastModifiedAt` first                                                                            |
+| `GET`  | `/common-grants/opportunities/{oppId}` | One opportunity by id                                                                                                         |
+| `POST` | `/common-grants/opportunities/search`  | Filtered, sorted, paginated search                                                                                            |
+| `GET`  | `/common-grants/versions`              | The protocol versions this API serves, and its default                                                                        |
+| `GET`  | `/health`                              | Liveness check                                                                                                                |
+| `GET`  | `/openapi.json`                        | The OpenAPI 3.1 document                                                                                                      |
+| `GET`  | `/docs`                                | Swagger UI for the OpenAPI document; its assets load from the jsDelivr CDN (see [PORTING §10](PORTING.md#10-before-you-ship)) |
 
 Every success envelope is parsed with its `@common-grants/sdk` schema before it
 is sent, so repository output that drifts from the published shape becomes a
@@ -128,14 +162,15 @@ src/
   env.ts                 Startup settings validation
   app.ts                 createApp({ repository }) — runtime-neutral factory
   http.ts                Shared error shapes
+  versioning.ts          Protocol version negotiation and discovery
   routes/
     opportunities.ts     Route definitions, handlers, request/response validation
   data/
-    schema.ts            The one opportunity schema — extend custom fields here
+    schema.ts            Opportunity model and per-version schemas; add custom fields here
     repository.ts        The data seam: list / get / search
     fixtures.ts          Reference implementation over the bundled sample data
     opportunities.json   The bundled sample data
-test/                    Vitest suites: fixtures, app, routes, OpenAPI, settings
+test/                    Vitest suites: fixtures, app, routes, versions, OpenAPI, settings
   env.test.ts            Startup settings and entrypoint tests
 ```
 
@@ -152,7 +187,7 @@ contribution links with your own.
 
 For how to keep your own copy current — and why updating your dependencies and
 adopting template changes are two different jobs — see
-[Keeping up to date](PORTING.md#8-keeping-up-to-date).
+[Keeping up to date](PORTING.md#9-keeping-up-to-date).
 
 ## Scope
 
